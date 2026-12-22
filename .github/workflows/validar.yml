@@ -1,0 +1,62 @@
+name: Validar skill e scripts
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar ASCII puro nos scripts (.ps1) para PowerShell 5.1
+        shell: pwsh
+        run: |
+          $erro = $false
+          Get-ChildItem -Path checkup-pc/scripts -Filter *.ps1 | ForEach-Object {
+            $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
+            $naoAscii = @($bytes | Where-Object { $_ -gt 127 })
+            if ($naoAscii.Count -gt 0) {
+              Write-Error "$($_.Name) contem $($naoAscii.Count) bytes fora de ASCII (pode quebrar no PowerShell 5.1 sem BOM)."
+              $erro = $true
+            }
+          }
+          if ($erro) { exit 1 }
+
+      - name: Validar sintaxe no PowerShell 5.1 (Windows PowerShell)
+        shell: powershell
+        run: |
+          $erro = $false
+          Get-ChildItem -Path checkup-pc\scripts -Filter *.ps1 | ForEach-Object {
+            $tokens = $null; $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Error "$($_.Extent.File):$($_.Extent.StartLineNumber): $($_.Message)" }
+              $erro = $true
+            } else {
+              Write-Host "OK PS 5.1: $($_.Name)"
+            }
+          }
+          if ($erro) { exit 1 }
+
+      - name: Verificar sincronizacao de checkup-pc.skill com checkup-pc/
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'skill_verify'
+          Expand-Archive -Path checkup-pc.skill -DestinationPath $tmp -Force
+          $orig = Get-ChildItem -Path checkup-pc -Recurse -File | Sort-Object FullName
+          $zipFiles = Get-ChildItem -Path (Join-Path $tmp 'checkup-pc') -Recurse -File | Sort-Object FullName
+          if ($orig.Count -ne $zipFiles.Count) {
+            Write-Error "Quantidade de arquivos diferente entre checkup-pc/ ($($orig.Count)) e checkup-pc.skill ($($zipFiles.Count))."
+            exit 1
+          }
+          for ($i = 0; $i -lt $orig.Count; $i++) {
+            $h1 = (Get-FileHash $orig[$i].FullName -Algorithm SHA256).Hash
+            $h2 = (Get-FileHash $zipFiles[$i].FullName -Algorithm SHA256).Hash
+            if ($h1 -ne $h2) {
+              Write-Error "Arquivo desatualizado em checkup-pc.skill: $($orig[$i].Name)"
+              exit 1
+            }
+          }
+          Write-Host "checkup-pc.skill sincronizado ($($orig.Count) arquivos)."
