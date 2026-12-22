@@ -45,17 +45,25 @@ jobs:
         run: |
           $tmp = Join-Path $env:RUNNER_TEMP 'skill_verify'
           Expand-Archive -Path checkup-pc.skill -DestinationPath $tmp -Force
-          $orig = Get-ChildItem -Path checkup-pc -Recurse -File | Sort-Object FullName
-          $zipFiles = Get-ChildItem -Path (Join-Path $tmp 'checkup-pc') -Recurse -File | Sort-Object FullName
+          $origBase = (Resolve-Path checkup-pc).Path
+          $zipBase = (Resolve-Path (Join-Path $tmp 'checkup-pc')).Path
+          $orig = Get-ChildItem -Path $origBase -Recurse -File | Sort-Object { $_.FullName.Substring($origBase.Length) }
+          $zipFiles = Get-ChildItem -Path $zipBase -Recurse -File | Sort-Object { $_.FullName.Substring($zipBase.Length) }
           if ($orig.Count -ne $zipFiles.Count) {
             Write-Error "Quantidade de arquivos diferente entre checkup-pc/ ($($orig.Count)) e checkup-pc.skill ($($zipFiles.Count))."
             exit 1
           }
           for ($i = 0; $i -lt $orig.Count; $i++) {
-            $h1 = (Get-FileHash $orig[$i].FullName -Algorithm SHA256).Hash
-            $h2 = (Get-FileHash $zipFiles[$i].FullName -Algorithm SHA256).Hash
-            if ($h1 -ne $h2) {
-              Write-Error "Arquivo desatualizado em checkup-pc.skill: $($orig[$i].Name)"
+            $rel1 = $orig[$i].FullName.Substring($origBase.Length)
+            $rel2 = $zipFiles[$i].FullName.Substring($zipBase.Length)
+            if ($rel1 -ne $rel2) {
+              Write-Error "Caminho diferente em checkup-pc.skill: $rel1 vs $rel2"
+              exit 1
+            }
+            $c1 = (Get-Content -LiteralPath $orig[$i].FullName -Raw -Encoding UTF8) -replace "`r`n", "`n"
+            $c2 = (Get-Content -LiteralPath $zipFiles[$i].FullName -Raw -Encoding UTF8) -replace "`r`n", "`n"
+            if ($c1 -ne $c2) {
+              Write-Error "Arquivo desatualizado em checkup-pc.skill: $rel1"
               exit 1
             }
           }
